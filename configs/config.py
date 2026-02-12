@@ -47,6 +47,12 @@ class Config:
     TRANSFORMER_FF_DIM: int = 2048
     TRANSFORMER_DROPOUT: float = 0.1
     
+    # MoE (Mixture of Experts) hyperparameters
+    MOE_NUM_EXPERTS: int = 4
+    MOE_TOP_K: int = 2
+    MOE_EXPERT_HIDDEN_DIM: int = 1024
+    MOE_AUX_LOSS_WEIGHT: float = 0.01
+    
     DEVICE: torch.device = field(default_factory=lambda: torch.device('cuda' if torch.cuda.is_available() else 'cpu'))
     OUTPUT_DIR: str = "results"
     

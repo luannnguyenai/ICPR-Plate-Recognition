@@ -14,6 +14,7 @@ from configs.config import Config
 from src.data.dataset import MultiFrameDataset
 from src.models.crnn import MultiFrameCRNN
 from src.models.restran import ResTranOCR
+from src.models.restran_moe import ResTranMoE
 from src.training.trainer import Trainer
 from src.utils.common import seed_everything
 
@@ -28,8 +29,8 @@ def parse_args() -> argparse.Namespace:
         help="Experiment name for checkpoint/submission files (default: from config)"
     )
     parser.add_argument(
-        "-m", "--model", type=str, choices=["crnn", "restran"], default=None,
-        help="Model architecture: 'crnn' or 'restran' (default: from config)"
+        "-m", "--model", type=str, choices=["crnn", "restran", "restran_moe"], default=None,
+        help="Model architecture: 'crnn', 'restran', or 'restran_moe' (default: from config)"
     )
     parser.add_argument(
         "--epochs", type=int, default=None,
@@ -91,6 +92,24 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Train on full dataset and generate submission file for test data",
     )
+    parser.add_argument(
+        "--predict-only",
+        action="store_true",
+        help="Skip training, load checkpoint and generate submission file only",
+    )
+    parser.add_argument(
+        "--checkpoint", type=str, default=None,
+        help="Path to model checkpoint (.pth) for --predict-only mode",
+    )
+    # MoE-specific arguments
+    parser.add_argument(
+        "--moe-experts", type=int, default=None,
+        help="Number of MoE experts (default: from config)"
+    )
+    parser.add_argument(
+        "--moe-top-k", type=int, default=None,
+        help="Number of experts to activate per token (default: from config)"
+    )
     return parser.parse_args()
 
 
@@ -127,6 +146,11 @@ def main():
     
     if args.no_stn:
         config.USE_STN = False
+    
+    if args.moe_experts is not None:
+        config.MOE_NUM_EXPERTS = args.moe_experts
+    if args.moe_top_k is not None:
+        config.MOE_TOP_K = args.moe_top_k
     
     # Output directory
     config.OUTPUT_DIR = args.output_dir
@@ -243,7 +267,19 @@ def main():
     )
 
     # Initialize model based on config
-    if config.MODEL_TYPE == "restran":
+    if config.MODEL_TYPE == "restran_moe":
+        model = ResTranMoE(
+            num_classes=config.NUM_CLASSES,
+            num_experts=config.MOE_NUM_EXPERTS,
+            top_k=config.MOE_TOP_K,
+            expert_hidden_dim=config.MOE_EXPERT_HIDDEN_DIM,
+            transformer_heads=config.TRANSFORMER_HEADS,
+            transformer_layers=config.TRANSFORMER_LAYERS,
+            transformer_ff_dim=config.TRANSFORMER_FF_DIM,
+            dropout=config.TRANSFORMER_DROPOUT,
+            use_stn=config.USE_STN,
+        ).to(config.DEVICE)
+    elif config.MODEL_TYPE == "restran":
         model = ResTranOCR(
             num_classes=config.NUM_CLASSES,
             transformer_heads=config.TRANSFORMER_HEADS,
@@ -264,6 +300,56 @@ def main():
     total_params = sum(p.numel() for p in model.parameters())
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"📊 Model ({config.MODEL_TYPE}): {total_params:,} total params, {trainable_params:,} trainable")
+
+    # ── Predict-only mode: skip training, load checkpoint, generate submission ──
+    if args.predict_only:
+        exp_name = config.EXPERIMENT_NAME
+        ckpt_path = args.checkpoint or os.path.join(config.OUTPUT_DIR, f"{exp_name}_best.pth")
+        
+        if not os.path.exists(ckpt_path):
+            print(f"❌ ERROR: Checkpoint not found: {ckpt_path}")
+            sys.exit(1)
+        
+        print(f"📦 Loading checkpoint: {ckpt_path}")
+        model.load_state_dict(torch.load(ckpt_path, map_location=config.DEVICE))
+        
+        # Build test loader
+        if not os.path.exists(config.TEST_DATA_ROOT):
+            print(f"❌ ERROR: Test data not found: {config.TEST_DATA_ROOT}")
+            sys.exit(1)
+        
+        test_ds = MultiFrameDataset(
+            root_dir=config.TEST_DATA_ROOT,
+            mode='val',
+            img_height=config.IMG_HEIGHT,
+            img_width=config.IMG_WIDTH,
+            char2idx=config.CHAR2IDX,
+            seed=config.SEED,
+            is_test=True,
+        )
+        test_loader = DataLoader(
+            test_ds,
+            batch_size=config.BATCH_SIZE,
+            shuffle=False,
+            collate_fn=MultiFrameDataset.collate_fn,
+            num_workers=config.NUM_WORKERS,
+            pin_memory=True
+        )
+        
+        # Create a minimal trainer just for inference
+        trainer = Trainer(
+            model=model,
+            train_loader=train_loader,
+            val_loader=None,
+            config=config,
+            idx2char=config.IDX2CHAR
+        )
+        
+        print("\n" + "="*60)
+        print("📝 GENERATING SUBMISSION FILE (predict-only)")
+        print("="*60)
+        trainer.predict_test(test_loader, output_filename=f"submission_{exp_name}_final.txt")
+        return
 
     # Initialize trainer and start training
     trainer = Trainer(

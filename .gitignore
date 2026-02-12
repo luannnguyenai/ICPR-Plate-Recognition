@@ -33,3 +33,28 @@ logs/
 # Temporary/Generated files
 repomix-output.xml
 notebook.ipynb
+# Python
+__pycache__/
+*.pyc
+
+# Model weights
+*.pth
+*.pt
+
+# Dataset
+data/
+dataset.zip
+*.zip
+
+# Results / logs
+results/
+logs/
+wandb/
+
+# Notebook checkpoints
+.ipynb_checkpoints/
+
+# Environment
+.env
+venv/
+

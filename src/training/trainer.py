@@ -82,7 +82,15 @@ class Trainer:
             self.optimizer.zero_grad(set_to_none=True)
             
             with autocast('cuda'):
-                preds = self.model(images)
+                model_out = self.model(images)
+                
+                # MoE models return (logits, aux_loss) during training
+                if isinstance(model_out, tuple):
+                    preds, aux_loss = model_out
+                else:
+                    preds = model_out
+                    aux_loss = None
+                
                 preds_permuted = preds.permute(1, 0, 2)
                 input_lengths = torch.full(
                     size=(images.size(0),),
@@ -90,6 +98,11 @@ class Trainer:
                     dtype=torch.long
                 )
                 loss = self.criterion(preds_permuted, targets, input_lengths, target_lengths)
+                
+                # Add MoE load-balancing auxiliary loss
+                if aux_loss is not None:
+                    moe_weight = getattr(self.config, 'MOE_AUX_LOSS_WEIGHT', 0.01)
+                    loss = loss + moe_weight * aux_loss
 
             # Scale loss & backward
             self.scaler.scale(loss).backward()
