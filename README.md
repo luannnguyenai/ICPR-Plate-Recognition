@@ -217,3 +217,9 @@ Dynamically computes attention weights across temporal frames and fuses multi-fr
 - **Full mode**: Affine transforms, perspective warping, HSV adjustment, coarse dropout
 - **Light mode**: Resize and normalize only
 - **Scenario-B aware splitting**: Validation set prioritizes challenging scenarios to prevent overfitting
+
+---
+
+## Team
+
+Team entry for the ICPR 2026 LRLPR challenge. Commits in this repository are by [Truong-Binh Duong](https://github.com/duongtruongbinh) and [trongnhan](https://github.com/trong5nhan6).
